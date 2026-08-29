@@ -1,0 +1,1033 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Reconciliation Engine</title>
+<style>
+  @font-face {
+    font-family: "IBM Plex Sans";
+    font-style: normal;
+    font-weight: 400 600;
+    font-display: swap;
+    src: url("/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+  }
+  @font-face {
+    font-family: "IBM Plex Mono";
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url("/fonts/ibm-plex-mono-500-latin.woff2") format("woff2");
+  }
+
+  :root {
+    --bg: #f0f2f5;
+    --surface: #ffffff;
+    --surface-2: #f8f9fb;
+    --border: #e2e6eb;
+    --text: #1a1d21;
+    --text-muted: #6b7280;
+    --text-subtle: #9ca3af;
+    --accent: #2f6f5e;
+    --accent-dark: #1c4a3d;
+    --accent-tint: #eaf3f0;
+    --deep: #14322a;
+    --deep-line: #2a4d43;
+    --on-deep: #f4f7f5;
+    --on-deep-muted: #9fb8ae;
+    --error-bg: #fef2f2;
+    --error-text: #991b1b;
+    --error-border: #fca5a5;
+    --warning-bg: #fffbeb;
+    --warning-text: #92400e;
+    --warning-border: #fcd34d;
+    --success-bg: #f0fdf4;
+    --success-text: #166534;
+    --sidebar-w: 300px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  a { color: var(--accent); }
+  button { font-family: inherit; cursor: pointer; }
+  .mono { font-family: "IBM Plex Mono", monospace; }
+
+  /* ---------- model startup overlay ---------- */
+
+  #model-loading {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--deep);
+    color: var(--on-deep);
+  }
+  #model-loading[hidden] { display: none; }
+  .ml-card {
+    max-width: 360px;
+    text-align: center;
+    padding: 0 2rem;
+  }
+  .ml-logo {
+    width: 48px;
+    height: 48px;
+    border-radius: 14px;
+    background: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 20px;
+  }
+  .ml-card h2 { font-size: 1.2rem; margin-bottom: 8px; }
+  .ml-card p { color: var(--on-deep-muted); font-size: 13px; line-height: 1.6; margin-bottom: 24px; }
+  .ml-bar-track {
+    background: var(--deep-line);
+    border-radius: 999px;
+    height: 4px;
+    overflow: hidden;
+  }
+  .ml-bar-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 999px;
+    width: 0%;
+    transition: width 0.6s ease;
+    animation: ml-pulse 2s ease-in-out infinite;
+  }
+  @keyframes ml-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
+  .ml-status { font-size: 11px; color: var(--on-deep-muted); margin-top: 10px; letter-spacing: 0.04em; }
+
+  /* ---------- top bar ---------- */
+
+  .topbar {
+    height: 52px;
+    background: var(--deep);
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    gap: 12px;
+    flex-shrink: 0;
+    z-index: 10;
+  }
+  .topbar-logo {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .topbar-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--on-deep);
+    letter-spacing: -0.01em;
+  }
+  .topbar-sub {
+    font-size: 11px;
+    color: var(--on-deep-muted);
+    margin-left: 4px;
+  }
+  .topbar-spacer { flex: 1; }
+  .ai-badge {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: rgba(47,111,94,0.35);
+    color: var(--on-deep-muted);
+    border-radius: 999px;
+    padding: 3px 10px;
+  }
+
+  /* ---------- progress bar (reconciliation in-flight) ---------- */
+
+  #progress-bar {
+    height: 3px;
+    background: var(--border);
+    flex-shrink: 0;
+    position: relative;
+    overflow: hidden;
+    display: none;
+  }
+  #progress-bar.active { display: block; }
+  .progress-fill {
+    position: absolute;
+    top: 0; left: 0; bottom: 0;
+    background: var(--accent);
+    border-radius: 0 999px 999px 0;
+    width: 0%;
+    transition: width 0.4s ease;
+  }
+  .progress-shimmer {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent 0%, rgba(255,255,255,0.4) 50%, transparent 100%);
+    animation: shimmer 1.2s ease-in-out infinite;
+    display: none;
+  }
+  #progress-bar.active .progress-shimmer { display: block; }
+  @keyframes shimmer {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(300%); }
+  }
+
+  /* ---------- main layout ---------- */
+
+  .layout {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+
+  /* ---------- sidebar ---------- */
+
+  .sidebar {
+    width: var(--sidebar-w);
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+
+  .sidebar-section {
+    padding: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section-label {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-subtle);
+    margin-bottom: 12px;
+  }
+
+  /* drop zones */
+  .dropzone {
+    background: var(--surface-2);
+    border: 1.5px dashed var(--border);
+    border-radius: 12px;
+    padding: 16px 14px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .dropzone:last-of-type { margin-bottom: 0; }
+  .dropzone:hover, .dropzone.dragover {
+    border-color: var(--accent);
+    background: var(--accent-tint);
+  }
+  .dropzone.has-file {
+    border-style: solid;
+    border-color: var(--accent);
+    background: var(--accent-tint);
+  }
+  .dz-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background 0.15s;
+  }
+  .dropzone.has-file .dz-icon { background: var(--accent); }
+  .dropzone.has-file .dz-icon svg path, .dropzone.has-file .dz-icon svg polyline { stroke: white; }
+  .dz-text { min-width: 0; }
+  .dz-label { font-size: 13px; font-weight: 600; margin-bottom: 2px; }
+  .dz-hint { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dropzone input[type="file"] { display: none; }
+
+  /* template selects */
+  .template-row { display: none; flex-direction: column; gap: 4px; margin-top: 10px; }
+  .template-row.visible { display: flex; }
+  .template-row label { font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-subtle); }
+  .template-row select {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    font-size: 12px;
+    background: var(--surface);
+    font-family: inherit;
+    color: var(--text);
+  }
+
+  /* run button */
+  .sidebar-action { padding: 16px 20px; }
+
+  .btn-run {
+    width: 100%;
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 13px;
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    transition: background 0.15s, transform 0.1s;
+  }
+  .btn-run:disabled { background: #c5cfc8; cursor: not-allowed; }
+  .btn-run:not(:disabled):hover { background: var(--accent-dark); }
+  .btn-run:not(:disabled):active { transform: scale(0.98); }
+
+  .run-status {
+    font-size: 12px;
+    color: var(--text-muted);
+    text-align: center;
+    margin-top: 10px;
+    min-height: 18px;
+  }
+  .run-status.error { color: var(--error-text); }
+
+  /* summary stats in sidebar */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .stat-cell {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .stat-cell.wide { grid-column: 1 / -1; }
+  .stat-cell-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-subtle); margin-bottom: 4px; }
+  .stat-cell-value { font-size: 15px; font-weight: 600; }
+  .stat-cell-value.mono { font-size: 14px; }
+  .stat-cell-sub { font-size: 10px; color: var(--text-muted); margin-top: 2px; }
+  .balanced { color: var(--success-text); }
+  .unbalanced { color: var(--error-text); }
+
+  .sidebar-footer {
+    margin-top: auto;
+    padding: 16px 20px;
+    font-size: 11px;
+    color: var(--text-subtle);
+    line-height: 1.5;
+    border-top: 1px solid var(--border);
+  }
+
+  /* ---------- main panel ---------- */
+
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* empty state */
+  #empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    color: var(--text-muted);
+    padding: 40px;
+  }
+  #empty-state svg { opacity: 0.18; }
+  #empty-state h2 { font-size: 18px; color: var(--text); font-weight: 600; }
+  #empty-state p { font-size: 13px; color: var(--text-muted); text-align: center; max-width: 320px; line-height: 1.6; }
+
+  /* results panel */
+  #results-panel { display: none; flex-direction: column; overflow: hidden; flex: 1; }
+  #results-panel.active { display: flex; }
+
+  .tabs-bar {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 20px;
+    gap: 0;
+    flex-shrink: 0;
+  }
+
+  .tab-btn {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 14px 14px;
+    font-size: 13px;
+    color: var(--text-muted);
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: color 0.15s;
+  }
+  .tab-btn.active { color: var(--accent); font-weight: 600; border-bottom-color: var(--accent); }
+  .tab-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--text-muted);
+    font-family: "IBM Plex Mono", monospace;
+  }
+  .tab-btn.active .tab-badge { background: var(--accent-tint); color: var(--accent-dark); }
+
+  .tabs-spacer { flex: 1; }
+  .btn-download {
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: background 0.15s;
+  }
+  .btn-download:hover { background: var(--accent-dark); }
+
+  .tab-panels {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px;
+  }
+
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  /* pair cards */
+  .pair-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 8px;
+  }
+  .pair-row {
+    display: grid;
+    grid-template-columns: 82px 1fr 120px 180px;
+    gap: 10px;
+    font-size: 12px;
+    align-items: center;
+  }
+  .pair-row.bank { padding-bottom: 10px; }
+  .pair-row.ledger { padding-top: 10px; border-top: 1px dashed var(--border); }
+  .side-tag {
+    font-size: 9px;
+    padding: 2px 5px;
+    border-radius: 4px;
+    margin-right: 6px;
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 600;
+  }
+  .side-tag.bank { color: var(--accent-dark); background: var(--accent-tint); }
+  .side-tag.ledger { color: var(--text-muted); background: var(--bg); }
+  .reasoning {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-style: italic;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    margin-top: 4px;
+  }
+
+  .unmatched-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .unmatched-col-label {
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+  .unmatched-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    margin-bottom: 6px;
+  }
+  .unmatched-card .top-row { display: flex; justify-content: space-between; font-size: 12px; }
+  .unmatched-card .desc { font-size: 12px; margin: 4px 0 4px; }
+  .unmatched-card .reason { font-size: 11px; color: var(--text-muted); }
+
+  .anomaly-card {
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 8px;
+    border: 1px solid;
+    border-left-width: 4px;
+  }
+  .anomaly-card.severity-red { background: var(--error-bg); border-color: var(--error-border); border-left-color: var(--error-text); }
+  .anomaly-card.severity-amber { background: var(--warning-bg); border-color: var(--warning-border); border-left-color: var(--warning-text); }
+  .anomaly-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .anomaly-rule { font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 600; font-family: "IBM Plex Mono", monospace; }
+  .severity-red .anomaly-rule { color: var(--error-text); }
+  .severity-amber .anomaly-rule { color: var(--warning-text); }
+  .anomaly-amount { font-size: 12px; font-weight: 600; }
+  .anomaly-reason { font-size: 12px; }
+
+  .review-group { margin-bottom: 24px; }
+  .review-group-title { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); margin-bottom: 4px; font-family: "IBM Plex Mono", monospace; }
+  .review-group-hint { font-size: 11px; color: var(--text-subtle); margin-bottom: 10px; }
+
+  .empty-panel { font-size: 12px; color: var(--text-muted); padding: 20px 0; }
+</style>
+</head>
+<body>
+
+<!-- Model startup overlay -->
+<div id="model-loading" hidden>
+  <div class="ml-card">
+    <div class="ml-logo">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <h2>Starting up…</h2>
+    <p>Loading the local AI models onto the GPU. This takes a few moments and runs entirely on this machine — nothing leaves it.</p>
+    <div class="ml-bar-track">
+      <div class="ml-bar-fill" id="ml-bar"></div>
+    </div>
+    <div class="ml-status" id="ml-status">Initialising…</div>
+  </div>
+</div>
+
+<!-- Top bar -->
+<div class="topbar">
+  <div class="topbar-logo">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+      <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <span class="topbar-title">Reconciliation Engine</span>
+  <span class="topbar-sub">for Chartered Accountants</span>
+  <div class="topbar-spacer"></div>
+  <div class="ai-badge">AI · Offline</div>
+</div>
+
+<!-- Reconciliation progress bar -->
+<div id="progress-bar">
+  <div class="progress-fill" id="progress-fill"></div>
+  <div class="progress-shimmer"></div>
+</div>
+
+<!-- Main layout -->
+<div class="layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+
+    <div class="sidebar-section">
+      <div class="section-label">Documents</div>
+
+      <div class="dropzone" id="bank-zone">
+        <div class="dz-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="#6b7280" stroke-width="1.8" stroke-linejoin="round"/>
+            <polyline points="14 2 14 8 20 8" stroke="#6b7280" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="dz-text">
+          <div class="dz-label">Bank Statement</div>
+          <div class="dz-hint" id="bank-hint">CSV, Excel or PDF</div>
+        </div>
+        <input type="file" id="bank-input" accept=".csv,.xlsx,.xls,.pdf" />
+      </div>
+
+      <div class="dropzone" id="ledger-zone">
+        <div class="dz-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="#6b7280" stroke-width="1.8" stroke-linejoin="round"/>
+            <polyline points="14 2 14 8 20 8" stroke="#6b7280" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="dz-text">
+          <div class="dz-label">Internal Ledger</div>
+          <div class="dz-hint" id="ledger-hint">CSV, Excel or PDF</div>
+        </div>
+        <input type="file" id="ledger-input" accept=".csv,.xlsx,.xls,.pdf" />
+      </div>
+
+      <div class="template-row" id="bank-template-row">
+        <label for="bank-template-select">Bank format</label>
+        <select id="bank-template-select"></select>
+      </div>
+      <div class="template-row" id="ledger-template-row">
+        <label for="ledger-template-select">Ledger format</label>
+        <select id="ledger-template-select"></select>
+      </div>
+    </div>
+
+    <div class="sidebar-action">
+      <button class="btn-run" id="reconcile" disabled>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+          <circle cx="11" cy="11" r="8" stroke="white" stroke-width="2"/>
+          <path d="M21 21l-4.35-4.35" stroke="white" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        Run Reconciliation
+      </button>
+      <div class="run-status" id="run-status"></div>
+    </div>
+
+    <div class="sidebar-section" id="stats-section" style="display:none;">
+      <div class="section-label">Summary</div>
+      <div class="stat-grid">
+        <div class="stat-cell">
+          <div class="stat-cell-label">Bank</div>
+          <div class="stat-cell-value mono" id="stat-bank-total">—</div>
+          <div class="stat-cell-sub" id="stat-bank-count"></div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell-label">Ledger</div>
+          <div class="stat-cell-value mono" id="stat-ledger-total">—</div>
+          <div class="stat-cell-sub" id="stat-ledger-count"></div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell-label">Difference</div>
+          <div class="stat-cell-value mono" id="stat-difference">—</div>
+        </div>
+        <div class="stat-cell">
+          <div class="stat-cell-label">Unexplained</div>
+          <div class="stat-cell-value mono" id="stat-unexplained">—</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      Runs entirely on this machine.<br/>No data leaves it.
+    </div>
+  </aside>
+
+  <!-- Main panel -->
+  <main class="main">
+
+    <div id="empty-state">
+      <svg width="64" height="64" viewBox="0 0 24 24" fill="none">
+        <path d="M9 17H7A5 5 0 0 1 7 7h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8" stroke="#1a1d21" stroke-width="1.5" stroke-linecap="round"/>
+      </svg>
+      <h2>No reconciliation yet</h2>
+      <p>Upload a bank statement and internal ledger on the left, then click Run Reconciliation to generate your report.</p>
+    </div>
+
+    <div id="results-panel">
+      <div class="tabs-bar">
+        <button class="tab-btn active" data-tab="matched">Matched <span class="tab-badge" id="badge-matched">0</span></button>
+        <button class="tab-btn" data-tab="review">Needs Review <span class="tab-badge" id="badge-review">0</span></button>
+        <button class="tab-btn" data-tab="ai">AI Matched <span class="tab-badge" id="badge-ai">0</span></button>
+        <button class="tab-btn" data-tab="unmatched">Unmatched <span class="tab-badge" id="badge-unmatched">0</span></button>
+        <button class="tab-btn" data-tab="anomalies">Anomalies <span class="tab-badge" id="badge-anomalies">0</span></button>
+        <div class="tabs-spacer"></div>
+        <button class="btn-download" id="download-xlsx">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none">
+            <path d="M12 3v13m0 0l-4-4m4 4l4-4M4 20h16" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Download .xlsx
+        </button>
+      </div>
+      <div class="tab-panels">
+        <div class="tab-panel active" id="panel-matched"></div>
+        <div class="tab-panel" id="panel-review"></div>
+        <div class="tab-panel" id="panel-ai"></div>
+        <div class="tab-panel" id="panel-unmatched"></div>
+        <div class="tab-panel" id="panel-anomalies"></div>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<script>
+  const state = { bank: null, ledger: null, bankTemplate: null, ledgerTemplate: null, result: null };
+
+  // ---------- progress bar ----------
+
+  let _progressInterval = null;
+  let _progressValue = 0;
+
+  function startProgress() {
+    const bar = document.getElementById("progress-bar");
+    const fill = document.getElementById("progress-fill");
+    bar.classList.add("active");
+    _progressValue = 0;
+    fill.style.width = "0%";
+    // Advance quickly to 30%, then slow to 85%, then stall — real completion snaps to 100%.
+    _progressInterval = setInterval(() => {
+      if (_progressValue < 30) _progressValue += 2;
+      else if (_progressValue < 85) _progressValue += 0.3;
+      fill.style.width = _progressValue + "%";
+    }, 200);
+  }
+
+  function finishProgress(ok) {
+    clearInterval(_progressInterval);
+    const fill = document.getElementById("progress-fill");
+    fill.style.transition = "width 0.3s ease";
+    fill.style.width = "100%";
+    fill.style.background = ok ? "var(--accent)" : "var(--error-text)";
+    setTimeout(() => {
+      document.getElementById("progress-bar").classList.remove("active");
+      fill.style.width = "0%";
+      fill.style.background = "var(--accent)";
+      fill.style.transition = "width 0.4s ease";
+    }, 600);
+  }
+
+  // ---------- helpers ----------
+
+  function extensionOf(filename) {
+    const parts = filename.toLowerCase().split(".");
+    return parts.length > 1 ? "." + parts[parts.length - 1] : "";
+  }
+
+  function setRunStatus(kind, message) {
+    const el = document.getElementById("run-status");
+    el.className = "run-status" + (kind ? " " + kind : "");
+    el.textContent = message || "";
+  }
+
+  function updateReconcileEnabled() {
+    const bankNeedsTemplate = state.bank && extensionOf(state.bank.name) === ".pdf";
+    const ledgerNeedsTemplate = state.ledger && extensionOf(state.ledger.name) === ".pdf";
+    document.getElementById("reconcile").disabled = !(
+      state.bank && state.ledger &&
+      (!bankNeedsTemplate || state.bankTemplate) &&
+      (!ledgerNeedsTemplate || state.ledgerTemplate)
+    );
+  }
+
+  function setFile(role, file) {
+    if (!file) return;
+    const ext = extensionOf(file.name);
+    if (![".csv", ".xlsx", ".xls", ".pdf"].includes(ext)) {
+      setRunStatus("error", `Unsupported type "${ext}"`);
+      return;
+    }
+    setRunStatus("", "");
+    const short = file.name.length > 28 ? file.name.slice(0, 25) + "…" : file.name;
+    if (role === "bank") {
+      state.bank = file;
+      document.getElementById("bank-hint").textContent = short;
+      document.getElementById("bank-zone").classList.add("has-file");
+      document.getElementById("bank-template-row").classList.toggle("visible", ext === ".pdf");
+      if (ext !== ".pdf") state.bankTemplate = null;
+    } else {
+      state.ledger = file;
+      document.getElementById("ledger-hint").textContent = short;
+      document.getElementById("ledger-zone").classList.add("has-file");
+      document.getElementById("ledger-template-row").classList.toggle("visible", ext === ".pdf");
+      if (ext !== ".pdf") state.ledgerTemplate = null;
+    }
+    updateReconcileEnabled();
+  }
+
+  function wireDropzone(zone, input, role) {
+    zone.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => setFile(role, input.files[0]));
+    ["dragover", "dragenter"].forEach(e => zone.addEventListener(e, ev => { ev.preventDefault(); zone.classList.add("dragover"); }));
+    ["dragleave", "dragend"].forEach(e => zone.addEventListener(e, () => zone.classList.remove("dragover")));
+    zone.addEventListener("drop", e => { e.preventDefault(); zone.classList.remove("dragover"); if (e.dataTransfer.files.length) setFile(role, e.dataTransfer.files[0]); });
+  }
+
+  wireDropzone(document.getElementById("bank-zone"), document.getElementById("bank-input"), "bank");
+  wireDropzone(document.getElementById("ledger-zone"), document.getElementById("ledger-input"), "ledger");
+
+  document.getElementById("bank-template-select").addEventListener("change", function() { state.bankTemplate = this.value || null; updateReconcileEnabled(); });
+  document.getElementById("ledger-template-select").addEventListener("change", function() { state.ledgerTemplate = this.value || null; updateReconcileEnabled(); });
+
+  const TEMPLATE_LABELS = {
+    hdfc: "HDFC Bank statement",
+    auto: "Auto-detect Debit/Credit (recommended)",
+    bank_account_ledger: "Bank A/c ledger — Debit = money received",
+    generic_ledger: "Supplier / expense ledger — Debit = money paid out",
+  };
+
+  async function loadTemplates(endpoint, selectEl, placeholder) {
+    try {
+      const data = await (await fetch(endpoint)).json();
+      selectEl.innerHTML = `<option value="">${placeholder}</option>` +
+        data.templates.map(t => `<option value="${t}">${TEMPLATE_LABELS[t] || t.toUpperCase()}</option>`).join("");
+    } catch { selectEl.innerHTML = `<option value="">Could not load templates</option>`; }
+  }
+  loadTemplates("/bank-templates", document.getElementById("bank-template-select"), "Select a bank…");
+  loadTemplates("/ledger-templates", document.getElementById("ledger-template-select"), "Select a ledger format…");
+
+  // ---------- formatting ----------
+
+  const money = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  function fmtAmount(n) { return (n < 0 ? "−" : "") + "₹" + money.format(Math.abs(n)); }
+
+  const RULE_LABELS = {
+    exact_amount_same_date: "Exact · Same Date",
+    exact_amount_near_date: "Exact · Near Date",
+    exact_amount_same_date_fuzzy_desc: "Exact · Same Date · Fuzzy",
+    exact_amount_near_date_fuzzy_desc: "Exact · Near Date · Fuzzy",
+    near_amount_matching_description: "Near Amount · Desc",
+  };
+  const ANOMALY_LABELS = {
+    duplicate_payment: "Duplicate Payment",
+    just_below_approval_threshold: "Threshold Avoidance",
+    round_number_entry: "Round Number",
+    reversed_mirrored_entry: "Reversed Entry",
+    unusual_timing_gap: "Timing Gap",
+  };
+  const ANOMALY_SEVERITY = {
+    duplicate_payment: "red", just_below_approval_threshold: "red",
+    reversed_mirrored_entry: "red", round_number_entry: "amber", unusual_timing_gap: "amber",
+  };
+
+  function escapeHtml(s) {
+    return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  }
+
+  // ---------- rendering ----------
+
+  function renderMatched(pairs) {
+    if (!pairs.length) return `<div class="empty-panel">No deterministic matches.</div>`;
+    return pairs.map(p => `
+      <div class="pair-card">
+        <div class="pair-row bank">
+          <div>${p.bank.date}</div>
+          <div><span class="side-tag bank">BANK</span>${escapeHtml(p.bank.description)}</div>
+          <div style="text-align:right;font-weight:600;">${fmtAmount(p.bank.amount)}</div>
+          <div class="mono" style="font-size:10px;color:var(--text-muted);text-align:right;text-transform:uppercase;">${RULE_LABELS[p.rule] || p.rule}</div>
+        </div>
+        <div class="pair-row ledger">
+          <div>${p.ledger.date}</div>
+          <div><span class="side-tag ledger">LEDGER</span>${escapeHtml(p.ledger.description)}</div>
+          <div style="text-align:right;font-weight:600;">${fmtAmount(p.ledger.amount)}</div>
+          <div></div>
+        </div>
+        ${p.issue ? `<div class="reasoning">${escapeHtml(p.issue)}</div>` : ""}
+      </div>`).join("");
+  }
+
+  const REVIEW_GROUPS = [
+    { key: "amount", label: "Amounts disagree", hint: "The two sides record different figures — a fee, a rounding, or an error.", test: p => p.bank.amount !== p.ledger.amount },
+    { key: "date",   label: "Booked on different dates", hint: "Same figure, different day — usually bank clearing lag.", test: p => p.bank.date !== p.ledger.date },
+    { key: "weak",   label: "Matched on figures alone", hint: "No shared reference or payee ties these together.", test: p => p.corroboration === "amount_and_date_only" },
+  ];
+
+  function renderReview(matched) {
+    const groups = REVIEW_GROUPS.map(g => ({ ...g, pairs: matched.filter(g.test) })).filter(g => g.pairs.length);
+    if (!groups.length) return `<div class="empty-panel">Nothing needs review — every pairing agrees on amount and date, and is backed by a shared reference or payee.</div>`;
+    return groups.map(g => `
+      <div class="review-group">
+        <div class="review-group-title mono">${g.label} · ${g.pairs.length}</div>
+        <div class="review-group-hint">${g.hint}</div>
+        ${renderMatched(g.pairs)}
+      </div>`).join("");
+  }
+
+  function renderAiMatched(pairs) {
+    if (!pairs.length) return `<div class="empty-panel">No AI-confirmed matches.</div>`;
+    return pairs.map(p => `
+      <div class="pair-card">
+        <div class="pair-row bank" style="grid-template-columns:82px 1fr 120px 70px;">
+          <div>${p.bank.date}</div>
+          <div><span class="side-tag bank">BANK</span>${escapeHtml(p.bank.description)}</div>
+          <div style="text-align:right;font-weight:600;">${fmtAmount(p.bank.amount)}</div>
+          <div class="mono" style="font-size:11px;text-align:right;color:var(--accent-dark);font-weight:600;">${Math.round(p.confidence*100)}%</div>
+        </div>
+        <div class="pair-row ledger" style="grid-template-columns:82px 1fr 120px 70px;">
+          <div>${p.ledger.date}</div>
+          <div><span class="side-tag ledger">LEDGER</span>${escapeHtml(p.ledger.description)}</div>
+          <div style="text-align:right;font-weight:600;">${fmtAmount(p.ledger.amount)}</div>
+          <div></div>
+        </div>
+        <div class="reasoning">"${escapeHtml(p.reasoning)}"</div>
+      </div>`).join("");
+  }
+
+  function renderUnmatchedCol(label, txns) {
+    const body = txns.length
+      ? txns.map(t => `
+          <div class="unmatched-card">
+            <div class="top-row"><span style="color:var(--text-muted);">${t.date}</span><span style="font-weight:600;">${fmtAmount(t.amount)}</span></div>
+            <div class="desc">${escapeHtml(t.description)}</div>
+            <div class="reason">${escapeHtml(t.reason)}</div>
+          </div>`).join("")
+      : `<div class="empty-panel">None.</div>`;
+    return `<div><div class="unmatched-col-label mono">${label} · ${txns.length}</div>${body}</div>`;
+  }
+
+  function renderAnomalies(flags) {
+    if (!flags.length) return `<div class="empty-panel">No anomalies flagged.</div>`;
+    return flags.map(f => {
+      const sev = ANOMALY_SEVERITY[f.rule] || "amber";
+      const total = f.transactions.reduce((s, t) => s + t.amount, 0);
+      const count = f.transactions.length > 1 ? ` × ${f.transactions.length}` : "";
+      return `
+        <div class="anomaly-card severity-${sev}">
+          <div class="anomaly-top">
+            <span class="anomaly-rule">${ANOMALY_LABELS[f.rule] || f.rule}</span>
+            <span class="anomaly-amount">${fmtAmount(total)}${count}</span>
+          </div>
+          <div class="anomaly-reason">${escapeHtml(f.reason)}</div>
+        </div>`;
+    }).join("");
+  }
+
+  function renderResults(data) {
+    state.result = data;
+
+    document.getElementById("stat-bank-total").textContent = fmtAmount(data.summary.bank_total);
+    document.getElementById("stat-bank-count").textContent = data.summary.bank_count + " rows";
+    document.getElementById("stat-ledger-total").textContent = fmtAmount(data.summary.ledger_total);
+    document.getElementById("stat-ledger-count").textContent = data.summary.ledger_count + " rows";
+    document.getElementById("stat-difference").textContent = fmtAmount(data.summary.difference);
+
+    const balanced = Math.abs(data.summary.unexplained) < 0.005;
+    const unexpEl = document.getElementById("stat-unexplained");
+    unexpEl.textContent = fmtAmount(data.summary.unexplained);
+    unexpEl.className = "stat-cell-value mono " + (balanced ? "balanced" : "unbalanced");
+    document.getElementById("stats-section").style.display = "block";
+
+    const reviewCount = data.matched.filter(p => REVIEW_GROUPS.some(g => g.test(p))).length;
+    document.getElementById("badge-matched").textContent = data.matched.length;
+    document.getElementById("badge-review").textContent = reviewCount;
+    document.getElementById("badge-ai").textContent = data.ai_matched.length;
+    document.getElementById("badge-unmatched").textContent = data.unmatched_bank.length + data.unmatched_ledger.length;
+    document.getElementById("badge-anomalies").textContent = data.anomalies.length;
+
+    document.getElementById("panel-matched").innerHTML = renderMatched(data.matched);
+    document.getElementById("panel-review").innerHTML = renderReview(data.matched);
+    document.getElementById("panel-ai").innerHTML = renderAiMatched(data.ai_matched);
+    document.getElementById("panel-unmatched").innerHTML = `<div class="unmatched-grid">${renderUnmatchedCol("Bank only", data.unmatched_bank)}${renderUnmatchedCol("Ledger only", data.unmatched_ledger)}</div>`;
+    document.getElementById("panel-anomalies").innerHTML = renderAnomalies(data.anomalies);
+
+    document.getElementById("empty-state").style.display = "none";
+    document.getElementById("results-panel").classList.add("active");
+
+    // Switch to anomalies tab if any flagged, otherwise matched.
+    const firstTab = data.anomalies.length ? "anomalies" : "matched";
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === firstTab));
+    document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === "panel-" + firstTab));
+  }
+
+  // ---------- tabs ----------
+
+  document.querySelectorAll(".tab-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("panel-" + btn.dataset.tab).classList.add("active");
+    });
+  });
+
+  // ---------- download ----------
+
+  document.getElementById("download-xlsx").addEventListener("click", () => {
+    if (!state.result) return;
+    const bytes = atob(state.result.report_base64);
+    const buf = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) buf[i] = bytes.charCodeAt(i);
+    const a = Object.assign(document.createElement("a"), {
+      href: URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })),
+      download: "reconciliation_report.xlsx"
+    });
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+
+  // ---------- run ----------
+
+  document.getElementById("reconcile").addEventListener("click", async () => {
+    const formData = new FormData();
+    formData.append("bank_file", state.bank);
+    formData.append("ledger_file", state.ledger);
+    if (state.bankTemplate) formData.append("bank_pdf_template", state.bankTemplate);
+    if (state.ledgerTemplate) formData.append("ledger_pdf_template", state.ledgerTemplate);
+
+    document.getElementById("reconcile").disabled = true;
+    setRunStatus("", "Running — this may take a minute…");
+    startProgress();
+
+    try {
+      const res = await fetch("/reconcile/preview", { method: "POST", body: formData });
+      if (!res.ok) {
+        let msg = `Request failed (${res.status})`;
+        try { const d = await res.json(); if (d.detail) msg = d.detail; } catch {}
+        throw new Error(msg);
+      }
+      const data = await res.json();
+      finishProgress(true);
+      setRunStatus("", "");
+      renderResults(data);
+    } catch (err) {
+      finishProgress(false);
+      setRunStatus("error", err.message);
+    } finally {
+      updateReconcileEnabled();
+    }
+  });
+
+  // ---------- model startup overlay ----------
+
+  (function pollModelReadiness() {
+    const overlay = document.getElementById("model-loading");
+    const bar = document.getElementById("ml-bar");
+    const status = document.getElementById("ml-status");
+    if (!overlay) return;
+
+    let elapsed = 0;
+    const intervalMs = 1000;
+    const giveUpMs = 180000;
+    const messages = ["Initialising…", "Loading chat model…", "Loading embedding model…", "Almost ready…"];
+
+    async function check() {
+      const msgIdx = Math.min(Math.floor(elapsed / 15000), messages.length - 1);
+      status.textContent = messages[msgIdx];
+      bar.style.width = Math.min(90, (elapsed / giveUpMs) * 100 * 4) + "%";
+
+      try {
+        const res = await fetch("/ready");
+        if (res.ok && (await res.json()).ready) {
+          bar.style.width = "100%";
+          status.textContent = "Ready.";
+          setTimeout(() => { overlay.hidden = true; }, 400);
+          return;
+        }
+      } catch {}
+
+      elapsed += intervalMs;
+      if (elapsed >= giveUpMs) { overlay.hidden = true; return; }
+      setTimeout(check, intervalMs);
+    }
+
+    overlay.hidden = false;
+    check();
+  })();
+</script>
+</body>
+</html>
